@@ -149,7 +149,66 @@ def process_image(img: Image.Image | None, image_size, progress=gr.Progress()):
     fg.save(out)
     mask.save(out.with_name(out.stem + "_mask.png"))
     info = f"Done in {time.time() - t0:.2f}s — {img.width}×{img.height} — saved to {out}"
-    return fg, mask, str(out), info, status()
+    src = {"image": img.convert("RGB"), "mask": mask.convert("L"), "path": out}
+    return fg, mask, str(out), info, status(), src
+
+
+# ---------------------------------------------------------------- touch-up
+# The editor shows the original photo: kept areas in full colour, removed areas
+# dimmed. The user paints red over anything that should be removed and green over
+# anything that should be kept, then "Apply" edits the mask at full resolution.
+REMOVE_COLOR = "#ff3b30"
+RESTORE_COLOR = "#34c759"
+
+
+def _touchup_preview(img: Image.Image, mask: Image.Image) -> Image.Image:
+    dim = Image.blend(img, Image.new("RGB", img.size, (30, 30, 34)), 0.72)
+    return Image.composite(img, dim, mask)
+
+
+def _editor_value(src: dict | None):
+    if not src:
+        return None
+    return {"background": _touchup_preview(src["image"], src["mask"]), "layers": [], "composite": None}
+
+
+def apply_touchup(editor: dict | None, src: dict | None):
+    if not src:
+        raise gr.Error("Remove a background first, then touch it up.")
+    layers = [l for l in (editor or {}).get("layers") or [] if l is not None]
+    if not layers:
+        raise gr.Error("Paint over the image first: red removes, green restores.")
+    import numpy as np
+
+    size = src["mask"].size
+    remove = np.zeros(size[::-1], dtype=np.float32)
+    restore = np.zeros(size[::-1], dtype=np.float32)
+    for layer in layers:
+        layer = layer.convert("RGBA")
+        if layer.size != size:
+            layer = layer.resize(size, Image.BILINEAR)
+        px = np.asarray(layer, dtype=np.float32)
+        a = px[..., 3] / 255.0
+        is_red = px[..., 0] > px[..., 1]
+        remove = np.maximum(remove, np.where(is_red, a, 0))
+        restore = np.maximum(restore, np.where(~is_red, a, 0))
+    m = np.asarray(src["mask"], dtype=np.float32) / 255.0
+    m = m * (1 - remove)
+    m = m + (1 - m) * restore
+    mask = Image.fromarray((m * 255 + 0.5).astype(np.uint8), "L")
+
+    fg = src["image"].copy()
+    fg.putalpha(mask)
+    out = src["path"].with_name(src["path"].stem.removesuffix("_edited") + "_edited.png")
+    fg.save(out)
+    mask.save(out.with_name(out.stem + "_mask.png"))
+    new_src = {**src, "mask": mask, "path": out}
+    info = f"Touch-up applied — saved to {out}"
+    return fg, mask, str(out), info, new_src
+
+
+def reset_touchup(src: dict | None):
+    return _editor_value(src)
 
 
 def process_folder(in_dir: str, out_dir: str, image_size, save_masks: bool, progress=gr.Progress()):
@@ -313,11 +372,40 @@ with gr.Blocks(title="BEN3 Background Removal") as demo:
                     run_img = gr.Button("Remove background", variant="primary")
                 with gr.Column():
                     out_fg = gr.Image(type="pil", label="Cutout", format="png", image_mode="RGBA",
-                                      height=420, elem_classes="checker")
+                                      height=420, elem_classes="checker",
+                                      buttons=["fullscreen", "download"])
                     with gr.Accordion("Mask and download", open=False):
-                        out_mask = gr.Image(type="pil", label="Mask", format="png", height=260)
+                        out_mask = gr.Image(type="pil", label="Mask", format="png", height=260,
+                                            buttons=["fullscreen"])
                         img_file = gr.File(label="Full-resolution PNG")
             img_info = gr.Markdown(elem_classes="info-line")
+
+            img_src = gr.State(None)  # original image + current mask, for touch-up
+            with gr.Accordion("Touch up", open=False, elem_id="touchup"):
+                gr.Markdown(
+                    "Kept areas show in full colour; removed areas are dimmed. "
+                    "Paint <b style='color:#ff3b30'>red</b> over anything that should go, "
+                    "<b style='color:#34c759'>green</b> over anything that should stay, then **Apply**. "
+                    "Zoom with the + / − buttons at the top right, and use the hand tool to move around.",
+                    elem_classes="info-line",
+                )
+                editor = gr.ImageEditor(
+                    type="pil",
+                    label="Touch up",
+                    show_label=False,
+                    sources=(),
+                    transforms=(),
+                    brush=gr.Brush(colors=[REMOVE_COLOR, RESTORE_COLOR], default_color=REMOVE_COLOR,
+                                   color_mode="fixed", default_size=24),
+                    eraser=gr.Eraser(default_size=24),
+                    layers=gr.LayerOptions(allow_additional_layers=False, layers=["Touch-up"]),
+                    height=640,
+                    format="png",
+                    buttons=["fullscreen"],
+                )
+                with gr.Row():
+                    reset_btn = gr.Button("Clear strokes", size="sm")
+                    apply_btn = gr.Button("Apply touch-up", variant="primary", size="sm")
 
         with gr.Tab("Folder"):
             with gr.Row():
@@ -354,7 +442,16 @@ with gr.Blocks(title="BEN3 Background Removal") as demo:
     refresh_btn.click(status, outputs=status_md)
     idle.change(set_idle, inputs=idle, outputs=status_md)
     quit_btn.click(quit_app, outputs=status_md)
-    run_img.click(process_image, [in_img, size1], [out_fg, out_mask, img_file, img_info, status_md])
+    run_img.click(process_image, [in_img, size1],
+                  [out_fg, out_mask, img_file, img_info, status_md, img_src])
+    # Touch-up runs on the CPU, so it doesn't need the one-at-a-time GPU queue.
+    apply_btn.click(apply_touchup, [editor, img_src], [out_fg, out_mask, img_file, img_info, img_src],
+                    concurrency_limit=None)
+    # The editor is refreshed by its own event whenever the source changes. Updating
+    # it from the same event (or a .then of one) that reads it leaves it stuck.
+    img_src.change(reset_touchup, img_src, editor, concurrency_limit=None,
+                   trigger_mode="always_last", show_progress="hidden")
+    reset_btn.click(reset_touchup, img_src, editor, concurrency_limit=None)
     run_dir.click(process_folder, [in_dir, out_dir, size2, masks], [dir_log, status_md])
     run_vid.click(process_video, [in_vid, mode, color, vbatch, size3, audio], [out_vid, vid_file, vid_info, status_md])
 

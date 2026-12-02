@@ -4,7 +4,8 @@ A small local desktop app around [PramaLLC/BEN3](https://github.com/PramaLLC/BEN
 image and video background-removal model. It runs entirely on your own GPU, opens in its own window
 (not a browser tab), and has three modes:
 
-- **Image**: one image in, a transparent PNG cutout and its mask out.
+- **Image**: one image in, a transparent PNG cutout and its mask out. Open the cutout full screen
+  to inspect it, then fix anything the model missed under **Touch up** (see below).
 - **Folder**: batch-process every image in a folder.
 - **Video**: transparent WebM, or MP4 on a solid colour, with optional audio.
 
@@ -55,6 +56,17 @@ The **Quit** button does the same. **Unload** frees VRAM but keeps the window op
 The window is [pywebview](https://pywebview.flowrl.com/), which uses the Edge WebView2 runtime
 already built into Windows 11, so the extra download is small. Because there's no console, output
 and errors go to `ben3.log` in the project folder.
+
+### Touching up a cutout
+
+After removing a background, open **Touch up** below the result. It shows the original photo, with
+the parts that will be kept in full colour and the removed parts dimmed.
+
+- Paint **red** over anything that should be removed, and **green** over anything that should be kept.
+- Zoom with the **+ / −** buttons at the top right of the editor, and use the hand tool to move around.
+- Click **Apply touch-up**. The mask is edited at full resolution and saved next to the original as
+  `*_edited.png` (plus `*_edited_mask.png`). You can repeat this as many times as you need.
+- **Clear strokes** throws away strokes you haven't applied yet.
 
 Other ways to run it:
 
