@@ -1,0 +1,10 @@
+# Large, machine-specific or generated - never commit
+.venv/
+models/
+downloads/
+output/
+test/
+__pycache__/
+*.pth
+*.whl
+*.pyc
