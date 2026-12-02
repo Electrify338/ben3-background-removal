@@ -47,7 +47,9 @@ weights in `models/ben3_transformers5.pth`. The weights and maths are unchanged.
 
 ## Run
 
-Double-click **`Start BEN3.vbs`** (or `Start BEN3.bat`). The app opens in its own 1280×860 window
+Double-click **`Start BEN3.vbs`** (or `Start BEN3.bat`). To get the app icon, make a shortcut
+(right-click `Start BEN3.vbs`, then *Create shortcut*, and pick `assets\ben3.ico` under *Change Icon*),
+or run the PowerShell command at the end of this section. The app opens in its own 1280×860 window
 with no console window.
 
 **Closing the window (X or Alt+F4) unloads the model, frees VRAM and ends the process completely.**
@@ -62,7 +64,12 @@ and errors go to `ben3.log` in the project folder.
 After removing a background, open **Touch up** below the result. It shows the original photo, with
 the parts that will be kept in full colour and the removed parts dimmed.
 
-- Paint **red** over anything that should be removed, and **green** over anything that should be kept.
+- Roughly paint **red** inside anything that should be removed, and **green** inside anything that
+  should be kept. You don't need to trace the edge.
+- With **Snap to edges** on (the default), each stroke spreads out to the nearest real edge in the
+  photo, up to about 2.5% of the image width away. This uses OpenCV GrabCut, and a guided filter then
+  softens the new edge so it blends with the model's mask. Areas your strokes don't reach are never
+  changed. Turn it off to paint exactly what you draw.
 - Zoom with the **+ / −** buttons at the top right of the editor, and use the hand tool to move around.
 - Click **Apply touch-up**. The mask is edited at full resolution and saved next to the original as
   `*_edited.png` (plus `*_edited_mask.png`). You can repeat this as many times as you need.
@@ -76,6 +83,11 @@ Other ways to run it:
 
 # Old behaviour: serve on http://127.0.0.1:7860 and open a browser tab
 .venv\Scripts\python.exe app.py --browser
+
+# Desktop shortcut with the BEN3 icon (run from the project folder)
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:USERPROFILE\Desktop\BEN3.lnk")
+$s.TargetPath = "$PWD\.venv\Scripts\pythonw.exe"; $s.Arguments = "`"$PWD\app.py`""
+$s.WorkingDirectory = "$PWD"; $s.IconLocation = "$PWD\assets\ben3.ico,0"; $s.Save()
 ```
 
 ## Files
@@ -83,6 +95,8 @@ Other ways to run it:
 | File | Purpose |
 | --- | --- |
 | `app.py` | The app: model management, the image, folder and video tabs, the theme and the desktop window |
+| `touchup.py` | Edge-aware touch-up: grows strokes to real edges (GrabCut and a guided filter) |
+| `assets/` | App icon (`ben3.ico`, `ben3.png`) and `make_icon.py`, which draws it |
 | `ui.css` | Layout and styling for the header, status pill, tabs and checkerboard preview |
 | `ben3_loader.py` | Loads BEN3 under transformers 5.x (see above) |
 | `Start BEN3.vbs` | Windows launcher with no console window |

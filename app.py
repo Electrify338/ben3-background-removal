@@ -33,6 +33,7 @@ from PIL import Image
 
 from ben3 import BEN3
 from ben3_loader import load_ben3
+from touchup import apply_strokes
 
 ROOT = Path(__file__).parent
 OUTPUT_DIR = ROOT / "output"
@@ -166,13 +167,20 @@ def _touchup_preview(img: Image.Image, mask: Image.Image) -> Image.Image:
     return Image.composite(img, dim, mask)
 
 
+EDITOR_MAX_SIDE = 2560  # the editor uploads whole layers; smaller = much faster Apply
+
+
 def _editor_value(src: dict | None):
     if not src:
         return None
-    return {"background": _touchup_preview(src["image"], src["mask"]), "layers": [], "composite": None}
+    preview = _touchup_preview(src["image"], src["mask"])
+    # Strokes are scaled back to full size on Apply, and edge snapping works at
+    # full resolution, so a smaller canvas costs little precision.
+    preview.thumbnail((EDITOR_MAX_SIDE, EDITOR_MAX_SIDE), Image.LANCZOS)
+    return {"background": preview, "layers": [], "composite": None}
 
 
-def apply_touchup(editor: dict | None, src: dict | None):
+def apply_touchup(editor: dict | None, src: dict | None, snap: bool = True):
     if not src:
         raise gr.Error("Remove a background first, then touch it up.")
     layers = [l for l in (editor or {}).get("layers") or [] if l is not None]
@@ -193,8 +201,7 @@ def apply_touchup(editor: dict | None, src: dict | None):
         remove = np.maximum(remove, np.where(is_red, a, 0))
         restore = np.maximum(restore, np.where(~is_red, a, 0))
     m = np.asarray(src["mask"], dtype=np.float32) / 255.0
-    m = m * (1 - remove)
-    m = m + (1 - m) * restore
+    m = apply_strokes(np.asarray(src["image"]), m, remove, restore, snap=bool(snap))
     mask = Image.fromarray((m * 255 + 0.5).astype(np.uint8), "L")
 
     fg = src["image"].copy()
@@ -278,6 +285,7 @@ SIZE_CHOICES = [1024, 1536, 2048]
 SIZE_INFO = "Internal resolution. 1024 = what the model was trained on. Higher may sharpen 4K edges, but is slower and uses more VRAM."
 
 CSS_PATH = ROOT / "ui.css"
+ICON_PATH = ROOT / "assets" / "ben3.ico"
 
 # "Quiet neutral": zinc greys, near-black primary, system fonts (no web-font download),
 # flat blocks with hairline borders. Dark mode follows the OS via Gradio's .dark class.
@@ -384,8 +392,9 @@ with gr.Blocks(title="BEN3 Background Removal") as demo:
             with gr.Accordion("Touch up", open=False, elem_id="touchup"):
                 gr.Markdown(
                     "Kept areas show in full colour; removed areas are dimmed. "
-                    "Paint <b style='color:#ff3b30'>red</b> over anything that should go, "
-                    "<b style='color:#34c759'>green</b> over anything that should stay, then **Apply**. "
+                    "Roughly paint <b style='color:#ff3b30'>red</b> inside anything that should go and "
+                    "<b style='color:#34c759'>green</b> inside anything that should stay, then **Apply**; "
+                    "with *Snap to edges* on, each stroke spreads to the nearest edge. "
                     "Zoom with the + / − buttons at the top right, and use the hand tool to move around.",
                     elem_classes="info-line",
                 )
@@ -400,10 +409,12 @@ with gr.Blocks(title="BEN3 Background Removal") as demo:
                     eraser=gr.Eraser(default_size=24),
                     layers=gr.LayerOptions(allow_additional_layers=False, layers=["Touch-up"]),
                     height=640,
-                    format="png",
+                    format="webp",  # much faster for the browser to encode than PNG
                     buttons=["fullscreen"],
                 )
-                with gr.Row():
+                with gr.Row(elem_id="touchup-actions"):
+                    snap = gr.Checkbox(value=True, label="Snap to edges",
+                                       info="Strokes grow out to the nearest edge in the photo. Turn off to paint exactly.")
                     reset_btn = gr.Button("Clear strokes", size="sm")
                     apply_btn = gr.Button("Apply touch-up", variant="primary", size="sm")
 
@@ -445,7 +456,7 @@ with gr.Blocks(title="BEN3 Background Removal") as demo:
     run_img.click(process_image, [in_img, size1],
                   [out_fg, out_mask, img_file, img_info, status_md, img_src])
     # Touch-up runs on the CPU, so it doesn't need the one-at-a-time GPU queue.
-    apply_btn.click(apply_touchup, [editor, img_src], [out_fg, out_mask, img_file, img_info, img_src],
+    apply_btn.click(apply_touchup, [editor, img_src, snap], [out_fg, out_mask, img_file, img_info, img_src],
                     concurrency_limit=None)
     # The editor is refreshed by its own event whenever the source changes. Updating
     # it from the same event (or a .then of one) that reads it leaves it stuck.
@@ -468,9 +479,16 @@ def main():
         theme=THEME,
         css_paths=[CSS_PATH],
         footer_links=[],
+        favicon_path=str(ROOT / "assets" / "ben3.png"),
     )
     if browser_mode:
         return
+
+    if sys.platform == "win32":
+        # Own taskbar identity, so Windows shows the BEN3 icon instead of Python's.
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("BEN3.BackgroundRemoval.Local")
 
     import webview
 
@@ -487,7 +505,8 @@ def main():
     )
     _window.events.closed += shutdown  # X button, Alt+F4, or Quit
     try:
-        webview.start(private_mode=False, storage_path=str(ROOT / "models" / "webview"))
+        webview.start(private_mode=False, storage_path=str(ROOT / "models" / "webview"),
+                      icon=str(ICON_PATH))
     finally:
         shutdown()  # in case the GUI loop exits without firing "closed"
 

@@ -88,3 +88,6 @@
 .mono textarea { font-family: var(--font-mono); font-size: 12.5px; }
 
 #settings { margin-top: 20px; }
+
+#touchup-actions { align-items: center; }
+#touchup-actions > button { flex: 0 0 auto !important; min-width: 150px !important; align-self: center; }
