@@ -60,6 +60,12 @@ The window is [pywebview](https://pywebview.flowrl.com/), which uses the Edge We
 already built into Windows 11, so the extra download is small. Because there's no console, output
 and errors go to `ben3.log` in the project folder.
 
+### Inspecting a cutout
+
+Hold **Ctrl and scroll** over the result to zoom in (up to 32×) around the mouse pointer, drag to
+move around while zoomed, and double-click to go back to the full view. A new result always opens
+unzoomed. The full-screen button in the result's corner works too.
+
 ### Editing a cutout
 
 Click **✎ Edit** above the result. The preview turns into an editor in place: the original photo,
@@ -121,6 +127,7 @@ $s.WorkingDirectory = "$PWD"; $s.IconLocation = "$PWD\assets\ben3.ico,0"; $s.Sav
 | `touchup.py` | Editing: smart select (loops) and edge-snapping paint (GrabCut and a guided filter) |
 | `saving.py` | Export formats (PNG, WebP, JPG) and file-name patterns |
 | `assets/` | App icon (`ben3.ico`, `ben3.png`) and `make_icon.py`, which draws it |
+| `zoom.js` | Ctrl + mouse wheel zoom and drag-to-pan on the result preview |
 | `ui.css` | Layout and styling for the header, status pill, tabs and checkerboard preview |
 | `ben3_loader.py` | Loads BEN3 under transformers 5.x (see above) |
 | `Start BEN3.vbs` | Windows launcher with no console window |

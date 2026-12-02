@@ -461,7 +461,7 @@ with gr.Blocks(title="BEN3 Background Removal") as demo:
                         done_btn = gr.Button("✓  Done", size="sm", min_width=0, visible=False, elem_id="done-btn")
                     with gr.Column(visible=True) as view_grp:
                         out_fg = gr.Image(type="pil", show_label=False, format="png", image_mode="RGBA",
-                                          height=460, elem_classes="checker",
+                                          height=460, elem_classes="checker", elem_id="result-img",
                                           buttons=["fullscreen", "download"])
                     with gr.Column(visible=False, elem_id="edit-grp") as edit_grp:
                         editor = gr.ImageEditor(
@@ -607,6 +607,7 @@ def main():
         css_paths=[CSS_PATH],
         footer_links=[],
         favicon_path=str(ROOT / "assets" / "ben3.png"),
+        js=(ROOT / "zoom.js").read_text(encoding="utf-8"),  # ctrl+wheel zoom on the result
     )
     if browser_mode:
         return
