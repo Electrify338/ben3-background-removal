@@ -449,19 +449,21 @@ with gr.Blocks(title="BEN3 Background Removal") as demo:
             img_src = gr.State(None)  # original image + current mask + name
             with gr.Row(equal_height=False):
                 with gr.Column():
-                    in_img = gr.Image(type="filepath", label="Input", image_mode="RGB", height=460)
+                    with gr.Row(elem_classes="panel-bar"):
+                        gr.HTML('<span class="panel-title">Input</span>')
+                    in_img = gr.Image(type="filepath", show_label=False, image_mode="RGB", height=460)
                     size1 = gr.Radio(SIZE_CHOICES, value=1024, label="Processing size", info=SIZE_INFO)
                     run_img = gr.Button("Remove background", variant="primary")
                 with gr.Column(elem_id="result-col"):
-                    with gr.Row(elem_id="result-bar"):
+                    with gr.Row(elem_id="result-bar", elem_classes="panel-bar"):
                         gr.HTML('<span class="panel-title">Result</span>', elem_id="result-title")
                         edit_btn = gr.Button("✎  Edit", size="sm", min_width=0, elem_id="edit-btn")
                         done_btn = gr.Button("✓  Done", size="sm", min_width=0, visible=False, elem_id="done-btn")
-                    with gr.Group(visible=True) as view_grp:
+                    with gr.Column(visible=True) as view_grp:
                         out_fg = gr.Image(type="pil", show_label=False, format="png", image_mode="RGBA",
                                           height=460, elem_classes="checker",
                                           buttons=["fullscreen", "download"])
-                    with gr.Group(visible=False, elem_id="edit-grp") as edit_grp:
+                    with gr.Column(visible=False, elem_id="edit-grp") as edit_grp:
                         editor = gr.ImageEditor(
                             type="pil",
                             show_label=False,
@@ -573,8 +575,27 @@ with gr.Blocks(title="BEN3 Background Removal") as demo:
     run_vid.click(process_video, [in_vid, mode, color, vbatch, size3, audio], [out_vid, vid_file, vid_info, status_md])
 
 
+APP_URL = f"http://127.0.0.1:{os.environ.get('GRADIO_SERVER_PORT', '7860')}/"
+
+
+def _already_running(url=APP_URL) -> bool:
+    """True if BEN3 is already being served (so a second launch just opens a tab)."""
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(url, timeout=1.5) as r:
+            return "BEN3" in r.read(65536).decode("utf-8", "ignore")
+    except Exception:
+        return False
+
+
 def main():
     browser_mode = "--browser" in sys.argv
+    if browser_mode and _already_running():
+        import webbrowser
+
+        webbrowser.open(APP_URL)
+        return
     threading.Thread(target=_idle_watcher, daemon=True).start()
     demo.queue(default_concurrency_limit=1).launch(
         server_name="127.0.0.1",

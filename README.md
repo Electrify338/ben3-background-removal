@@ -91,6 +91,13 @@ wherever you like (`{n:03}` gives `001`, `002` and so on). For example, `product
 folder of photos into `product_001.png`, `product_002.png` and so on. The format choice works the
 same way here.
 
+### In your browser instead
+
+Double-click **`Start BEN3 (browser).vbs`** to get the same app as a tab in your normal browser at
+http://127.0.0.1:7860, still with no console. Closing the tab does **not** stop it, so use **Quit**
+when you're done to unload the model and end the process. Running the launcher again while BEN3 is
+already open just opens another tab instead of starting a second copy.
+
 Other ways to run it:
 
 ```powershell
@@ -118,6 +125,7 @@ $s.WorkingDirectory = "$PWD"; $s.IconLocation = "$PWD\assets\ben3.ico,0"; $s.Sav
 | `ben3_loader.py` | Loads BEN3 under transformers 5.x (see above) |
 | `Start BEN3.vbs` | Windows launcher with no console window |
 | `Start BEN3.bat` | Same, as a batch file |
+| `Start BEN3 (browser).vbs` | Runs it in your browser instead of its own window |
 | `requirements.txt` | Python dependencies, apart from torch and BEN3 |
 
 `.venv/`, `models/`, `output/`, `test/`, `downloads/` and `*.log` are local only and are not

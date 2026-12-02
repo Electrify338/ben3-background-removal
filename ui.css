@@ -91,11 +91,14 @@
 
 
 /* ---------- result panel: title + Edit/Done, edit mode, save */
-#result-bar { align-items: center; flex-wrap: nowrap; gap: 8px; margin-bottom: -4px; }
+/* same-height title bar above Input and Result so both images line up */
+.panel-bar { align-items: center; flex-wrap: nowrap; gap: 8px; height: 36px; min-height: 36px; }
+.panel-bar > * { min-height: 0 !important; }
+.panel-bar .panel-title { padding-left: 2px; }
 #result-bar > * { width: auto !important; min-width: 0 !important; }
 #result-title { flex: 1 1 auto !important; }
 .panel-title { font-size: 13px; font-weight: 600; color: var(--neutral-500); letter-spacing: .02em; }
-#edit-btn, #done-btn { flex: 0 0 auto !important; min-width: 84px !important; }
+#edit-btn, #done-btn { flex: 0 0 auto !important; min-width: 84px !important; height: 32px; }
 .edit-help { font-size: 12.5px; color: var(--neutral-500); padding: 8px 10px 0; line-height: 1.5; }
 .edit-help .g { color: #34c759; }
 .edit-help .r { color: #ff3b30; }
