@@ -29,11 +29,13 @@ os.environ.setdefault("HF_HOME", str(Path(__file__).parent / "models"))
 
 import gradio as gr
 import torch
-from PIL import Image
+import numpy as np
+from PIL import Image, ImageOps
 
 from ben3 import BEN3
 from ben3_loader import load_ben3
-from touchup import apply_strokes
+from saving import FORMATS, NAME_TOKENS, render_name, save_cutout
+from touchup import apply_strokes, smart_select, split_loops
 
 ROOT = Path(__file__).parent
 OUTPUT_DIR = ROOT / "output"
@@ -135,10 +137,12 @@ def _stamp() -> str:
     return datetime.now().strftime("%Y%m%d_%H%M%S")
 
 
-def process_image(img: Image.Image | None, image_size, progress=gr.Progress()):
+def process_image(path: str | None, image_size, progress=gr.Progress()):
     global _last_used
-    if img is None:
+    if not path:
         raise gr.Error("Upload an image first.")
+    img = ImageOps.exif_transpose(Image.open(path)).convert("RGB")
+    name = Path(path).stem
     progress(0.1, desc="Loading model (first time takes a moment)...")
     with _lock:
         model = _get_model(image_size)
@@ -146,20 +150,21 @@ def process_image(img: Image.Image | None, image_size, progress=gr.Progress()):
         t0 = time.time()
         fg, mask = model.inference(img)
         _last_used = time.time()
-    out = OUTPUT_DIR / f"image_{_stamp()}.png"
-    fg.save(out)
-    mask.save(out.with_name(out.stem + "_mask.png"))
-    info = f"Done in {time.time() - t0:.2f}s — {img.width}×{img.height} — saved to {out}"
-    src = {"image": img.convert("RGB"), "mask": mask.convert("L"), "path": out}
-    return fg, mask, str(out), info, status(), src
+    mask = mask.convert("L")
+    saved = save_cutout(fg, OUTPUT_DIR, f"{name}_cutout", "PNG", mask=mask)
+    info = f"Done in {time.time() - t0:.2f}s — {img.width}×{img.height} — saved to {saved}"
+    src = {"image": img, "mask": mask, "name": name, "path": saved}
+    return fg, mask, info, status(), src, f"{name}_cutout"
 
 
 # ---------------------------------------------------------------- touch-up
-# The editor shows the original photo: kept areas in full colour, removed areas
-# dimmed. The user paints red over anything that should be removed and green over
-# anything that should be kept, then "Apply" edits the mask at full resolution.
+# Edit mode shows the original photo: kept areas in full colour, removed areas
+# dimmed. Red = remove, green = keep. A stroke that closes into a loop is a smart
+# selection (green: BEN3 re-detects the subject inside it; red: erase inside it);
+# open strokes are paint that can snap to nearby edges.
 REMOVE_COLOR = "#ff3b30"
 RESTORE_COLOR = "#34c759"
+EDITOR_MAX_SIDE = 2560  # the editor uploads whole layers; smaller = much faster Apply
 
 
 def _touchup_preview(img: Image.Image, mask: Image.Image) -> Image.Image:
@@ -167,27 +172,38 @@ def _touchup_preview(img: Image.Image, mask: Image.Image) -> Image.Image:
     return Image.composite(img, dim, mask)
 
 
-EDITOR_MAX_SIDE = 2560  # the editor uploads whole layers; smaller = much faster Apply
-
-
 def _editor_value(src: dict | None):
     if not src:
         return None
     preview = _touchup_preview(src["image"], src["mask"])
-    # Strokes are scaled back to full size on Apply, and edge snapping works at
+    # Strokes are scaled back to full size on Apply, and the refinement works at
     # full resolution, so a smaller canvas costs little precision.
     preview.thumbnail((EDITOR_MAX_SIDE, EDITOR_MAX_SIDE), Image.LANCZOS)
     return {"background": preview, "layers": [], "composite": None}
 
 
+def _cutout(src: dict) -> Image.Image:
+    fg = src["image"].copy()
+    fg.putalpha(src["mask"])
+    return fg
+
+
+def _segment_crop(crop: Image.Image) -> Image.Image:
+    """Run BEN3 on a small area (smart select)."""
+    global _last_used
+    with _lock:
+        model = _get_model(1024)
+        _, m = model.inference(crop)
+        _last_used = time.time()
+    return m.convert("L").resize(crop.size)
+
+
 def apply_touchup(editor: dict | None, src: dict | None, snap: bool = True):
     if not src:
-        raise gr.Error("Remove a background first, then touch it up.")
+        raise gr.Error("Remove a background first, then edit it.")
     layers = [l for l in (editor or {}).get("layers") or [] if l is not None]
     if not layers:
-        raise gr.Error("Paint over the image first: red removes, green restores.")
-    import numpy as np
-
+        raise gr.Error("Draw on the image first: circle or paint red to remove, green to keep.")
     size = src["mask"].size
     remove = np.zeros(size[::-1], dtype=np.float32)
     restore = np.zeros(size[::-1], dtype=np.float32)
@@ -200,34 +216,81 @@ def apply_touchup(editor: dict | None, src: dict | None, snap: bool = True):
         is_red = px[..., 0] > px[..., 1]
         remove = np.maximum(remove, np.where(is_red, a, 0))
         restore = np.maximum(restore, np.where(~is_red, a, 0))
+    if remove.max() < 0.5 and restore.max() < 0.5:
+        raise gr.Error("Draw on the image first: circle or paint red to remove, green to keep.")
+
+    image = np.asarray(src["image"])
     m = np.asarray(src["mask"], dtype=np.float32) / 255.0
-    m = apply_strokes(np.asarray(src["image"]), m, remove, restore, snap=bool(snap))
+    red_loops, red_strokes = split_loops(remove)
+    green_loops, green_strokes = split_loops(restore)
+    t0 = time.time()
+    if red_loops.any() or green_loops.any():
+        m = smart_select(image, m, green_loops, red_loops, _segment_crop)
+    m = apply_strokes(image, m, remove * red_strokes, restore * green_strokes, snap=bool(snap))
     mask = Image.fromarray((m * 255 + 0.5).astype(np.uint8), "L")
 
-    fg = src["image"].copy()
-    fg.putalpha(mask)
+    new_src = {**src, "mask": mask}
+    fg = _cutout(new_src)
     out = src["path"].with_name(src["path"].stem.removesuffix("_edited") + "_edited.png")
     fg.save(out)
     mask.save(out.with_name(out.stem + "_mask.png"))
-    new_src = {**src, "mask": mask, "path": out}
-    info = f"Touch-up applied — saved to {out}"
-    return fg, mask, str(out), info, new_src
+    new_src["path"] = out
+    done = []
+    if green_loops.any() or red_loops.any():
+        done.append("smart select")
+    if red_strokes.any() or green_strokes.any():
+        done.append("brush" + (" (snapped)" if snap else ""))
+    info = f"Edit applied ({', '.join(done)}) in {time.time() - t0:.1f}s — saved to {out}"
+    return fg, mask, info, new_src
 
 
 def reset_touchup(src: dict | None):
     return _editor_value(src)
 
 
-def process_folder(in_dir: str, out_dir: str, image_size, save_masks: bool, progress=gr.Progress()):
+def enter_edit(src: dict | None):
+    if not src:
+        raise gr.Error("Remove a background first, then edit it.")
+    return (gr.update(visible=False), gr.update(visible=True),
+            gr.update(visible=False), gr.update(visible=True), _editor_value(src))
+
+
+def leave_edit():
+    return gr.update(visible=True), gr.update(visible=False), gr.update(visible=True), gr.update(visible=False)
+
+
+# ---------------------------------------------------------------- save / download
+EXPORT_DIR = OUTPUT_DIR / ".export"  # files handed to the Download button
+
+
+def save_result(src: dict | None, folder: str, filename: str, fmt: str, bg: str, with_mask: bool):
+    if not src:
+        raise gr.Error("Nothing to save yet. Remove a background first.")
+    folder_path = Path((folder or "").strip().strip('"')) if folder and folder.strip() else OUTPUT_DIR
+    stem = render_name(filename, src["name"])
+    p = save_cutout(_cutout(src), folder_path, stem, fmt, bg, src["mask"] if with_mask else None)
+    return f"Saved {p}" + (" (+ mask)" if with_mask else "")
+
+
+def prepare_download(src: dict | None, filename: str, fmt: str, bg: str):
+    if not src:
+        return gr.update(value=None, interactive=False)
+    stem = render_name(filename, src["name"])
+    p = save_cutout(_cutout(src), EXPORT_DIR, stem, fmt, bg, overwrite=True)
+    return gr.update(value=str(p), interactive=True, label=f"Download {fmt}")
+
+
+def process_folder(in_dir: str, out_dir: str, image_size, save_masks: bool, pattern: str,
+                   start_n, fmt: str, bg: str, progress=gr.Progress()):
     global _last_used
     src = Path((in_dir or "").strip().strip('"'))
     if not src.is_dir():
         raise gr.Error(f"Input folder not found: {src}")
     dst = Path((out_dir or "").strip().strip('"')) if out_dir and out_dir.strip() else src / "ben3_output"
-    dst.mkdir(parents=True, exist_ok=True)
     files = sorted(p for p in src.iterdir() if p.suffix.lower() in IMAGE_EXTS)
     if not files:
         raise gr.Error("No images found in that folder.")
+    start = int(start_n or 1)
     log = []
     t0 = time.time()
     with _lock:
@@ -235,16 +298,26 @@ def process_folder(in_dir: str, out_dir: str, image_size, save_masks: bool, prog
         for i, p in enumerate(files):
             progress((i, len(files)), desc=f"{p.name}")
             try:
-                fg, mask = model.inference(Image.open(p))
-                fg.save(dst / f"{p.stem}.png")
-                if save_masks:
-                    mask.save(dst / f"{p.stem}_mask.png")
-                log.append(f"✓ {p.name}")
+                img = ImageOps.exif_transpose(Image.open(p)).convert("RGB")
+                fg, mask = model.inference(img)
+                stem = render_name(pattern, p.stem, start + i)
+                out = save_cutout(fg, dst, stem, fmt, bg, mask if save_masks else None)
+                log.append(f"✓ {p.name}  →  {out.name}")
             except Exception as e:  # keep going on bad files
                 log.append(f"✗ {p.name}: {e}")
             _last_used = time.time()
     log.append(f"\n{len(files)} images in {time.time() - t0:.1f}s → {dst}")
     return "\n".join(log), status()
+
+
+def preview_names(in_dir: str, pattern: str, start_n, fmt: str):
+    src = Path((in_dir or "").strip().strip('"'))
+    ext = {"PNG": ".png", "WebP": ".webp", "JPG": ".jpg"}.get(fmt, ".png")
+    names = sorted(p for p in src.iterdir() if p.suffix.lower() in IMAGE_EXTS)[:3] if src.is_dir() else []
+    sample = names or [Path("photo.jpg")]
+    start = int(start_n or 1)
+    shown = ", ".join(f"{p.name} → {render_name(pattern, p.stem, start + i)}{ext}" for i, p in enumerate(sample))
+    return f"Example: {shown}"
 
 
 def _parse_color(c: str) -> tuple[int, int, int]:
@@ -373,55 +446,72 @@ with gr.Blocks(title="BEN3 Background Removal") as demo:
 
     with gr.Tabs(elem_id="main-tabs"):
         with gr.Tab("Image"):
+            img_src = gr.State(None)  # original image + current mask + name
             with gr.Row(equal_height=False):
                 with gr.Column():
-                    in_img = gr.Image(type="pil", label="Input", image_mode="RGB", height=420)
+                    in_img = gr.Image(type="filepath", label="Input", image_mode="RGB", height=460)
                     size1 = gr.Radio(SIZE_CHOICES, value=1024, label="Processing size", info=SIZE_INFO)
                     run_img = gr.Button("Remove background", variant="primary")
-                with gr.Column():
-                    out_fg = gr.Image(type="pil", label="Cutout", format="png", image_mode="RGBA",
-                                      height=420, elem_classes="checker",
-                                      buttons=["fullscreen", "download"])
-                    with gr.Accordion("Mask and download", open=False):
-                        out_mask = gr.Image(type="pil", label="Mask", format="png", height=260,
-                                            buttons=["fullscreen"])
-                        img_file = gr.File(label="Full-resolution PNG")
+                with gr.Column(elem_id="result-col"):
+                    with gr.Row(elem_id="result-bar"):
+                        gr.HTML('<span class="panel-title">Result</span>', elem_id="result-title")
+                        edit_btn = gr.Button("✎  Edit", size="sm", min_width=0, elem_id="edit-btn")
+                        done_btn = gr.Button("✓  Done", size="sm", min_width=0, visible=False, elem_id="done-btn")
+                    with gr.Group(visible=True) as view_grp:
+                        out_fg = gr.Image(type="pil", show_label=False, format="png", image_mode="RGBA",
+                                          height=460, elem_classes="checker",
+                                          buttons=["fullscreen", "download"])
+                    with gr.Group(visible=False, elem_id="edit-grp") as edit_grp:
+                        editor = gr.ImageEditor(
+                            type="pil",
+                            show_label=False,
+                            sources=(),
+                            transforms=(),
+                            brush=gr.Brush(colors=[REMOVE_COLOR, RESTORE_COLOR], default_color=RESTORE_COLOR,
+                                           color_mode="fixed", default_size=20),
+                            eraser=gr.Eraser(default_size=20),
+                            layers=gr.LayerOptions(allow_additional_layers=False, layers=["Edit"]),
+                            height=460,
+                            format="webp",  # much faster for the browser to encode than PNG
+                            buttons=["fullscreen"],
+                        )
+                        gr.HTML(
+                            "<div class='edit-help'><b class='g'>Green</b> = keep, <b class='r'>red</b> = remove. "
+                            "<b>Circle</b> an area to smart-select it (green: BEN3 re-detects what's inside; "
+                            "red: erase inside). <b>Paint</b> to fix details. Zoom with + / −, pan with the hand.</div>"
+                        )
+                        with gr.Row(elem_id="touchup-actions"):
+                            snap = gr.Checkbox(value=True, label="Snap paint to edges", container=False)
+                            reset_btn = gr.Button("Clear", size="sm", min_width=0)
+                            apply_btn = gr.Button("Apply", variant="primary", size="sm", min_width=0)
+                    with gr.Accordion("Save", open=True, elem_id="save-panel"):
+                        with gr.Row():
+                            fname = gr.Textbox(label="File name", value="{name}_cutout", scale=3,
+                                               info="{name} = original file name, {date} = today, {time} = now")
+                            fmt1 = gr.Dropdown(FORMATS, value="PNG", label="Format", scale=1, info="JPG = no transparency")
+                        with gr.Row():
+                            save_dir = gr.Textbox(label="Folder", value=str(OUTPUT_DIR), scale=3)
+                            bg1 = gr.ColorPicker(value="#ffffff", label="JPG background", scale=1, visible=False)
+                        with gr.Row(elem_id="save-actions"):
+                            with_mask = gr.Checkbox(value=False, label="Also save mask", container=False)
+                            save_btn = gr.Button("Save to folder", size="sm", min_width=0)
+                            dl_btn = gr.DownloadButton("Download", size="sm", min_width=0, interactive=False,
+                                                       variant="primary")
+                    with gr.Accordion("Mask", open=False):
+                        out_mask = gr.Image(type="pil", show_label=False, format="png", height=260,
+                                            buttons=["fullscreen", "download"])
             img_info = gr.Markdown(elem_classes="info-line")
-
-            img_src = gr.State(None)  # original image + current mask, for touch-up
-            with gr.Accordion("Touch up", open=False, elem_id="touchup"):
-                gr.Markdown(
-                    "Kept areas show in full colour; removed areas are dimmed. "
-                    "Roughly paint <b style='color:#ff3b30'>red</b> inside anything that should go and "
-                    "<b style='color:#34c759'>green</b> inside anything that should stay, then **Apply**; "
-                    "with *Snap to edges* on, each stroke spreads to the nearest edge. "
-                    "Zoom with the + / − buttons at the top right, and use the hand tool to move around.",
-                    elem_classes="info-line",
-                )
-                editor = gr.ImageEditor(
-                    type="pil",
-                    label="Touch up",
-                    show_label=False,
-                    sources=(),
-                    transforms=(),
-                    brush=gr.Brush(colors=[REMOVE_COLOR, RESTORE_COLOR], default_color=REMOVE_COLOR,
-                                   color_mode="fixed", default_size=24),
-                    eraser=gr.Eraser(default_size=24),
-                    layers=gr.LayerOptions(allow_additional_layers=False, layers=["Touch-up"]),
-                    height=640,
-                    format="webp",  # much faster for the browser to encode than PNG
-                    buttons=["fullscreen"],
-                )
-                with gr.Row(elem_id="touchup-actions"):
-                    snap = gr.Checkbox(value=True, label="Snap to edges",
-                                       info="Strokes grow out to the nearest edge in the photo. Turn off to paint exactly.")
-                    reset_btn = gr.Button("Clear strokes", size="sm")
-                    apply_btn = gr.Button("Apply touch-up", variant="primary", size="sm")
 
         with gr.Tab("Folder"):
             with gr.Row():
                 in_dir = gr.Textbox(label="Input folder", placeholder=r"D:\Photos\products")
                 out_dir = gr.Textbox(label="Output folder", placeholder=r"blank = <input>\ben3_output")
+            with gr.Row():
+                pattern = gr.Textbox(label="Rename to", value="{name}", scale=3, info=NAME_TOKENS)
+                start_n = gr.Number(label="Start {n} at", value=1, precision=0, minimum=0, scale=1)
+                fmt2 = gr.Dropdown(FORMATS, value="PNG", label="Format", scale=1)
+                bg2 = gr.ColorPicker(value="#ffffff", label="JPG background", scale=1, visible=False)
+            names_preview = gr.Markdown(elem_classes="info-line")
             with gr.Row():
                 size2 = gr.Radio(SIZE_CHOICES, value=1024, label="Processing size", info=SIZE_INFO, scale=3)
                 masks = gr.Checkbox(value=False, label="Also save masks", scale=1)
@@ -454,16 +544,32 @@ with gr.Blocks(title="BEN3 Background Removal") as demo:
     idle.change(set_idle, inputs=idle, outputs=status_md)
     quit_btn.click(quit_app, outputs=status_md)
     run_img.click(process_image, [in_img, size1],
-                  [out_fg, out_mask, img_file, img_info, status_md, img_src])
-    # Touch-up runs on the CPU, so it doesn't need the one-at-a-time GPU queue.
-    apply_btn.click(apply_touchup, [editor, img_src, snap], [out_fg, out_mask, img_file, img_info, img_src],
+                  [out_fg, out_mask, img_info, status_md, img_src, fname])
+    # Edit mode lives inside the result panel.
+    edit_btn.click(enter_edit, img_src, [view_grp, edit_grp, edit_btn, done_btn, editor],
+                   concurrency_limit=None)
+    done_btn.click(leave_edit, None, [view_grp, edit_grp, edit_btn, done_btn])
+    # Touch-up runs mostly on the CPU (smart select takes the model lock itself).
+    apply_btn.click(apply_touchup, [editor, img_src, snap], [out_fg, out_mask, img_info, img_src],
                     concurrency_limit=None)
     # The editor is refreshed by its own event whenever the source changes. Updating
     # it from the same event (or a .then of one) that reads it leaves it stuck.
     img_src.change(reset_touchup, img_src, editor, concurrency_limit=None,
                    trigger_mode="always_last", show_progress="hidden")
     reset_btn.click(reset_touchup, img_src, editor, concurrency_limit=None)
-    run_dir.click(process_folder, [in_dir, out_dir, size2, masks], [dir_log, status_md])
+    # Save / download
+    save_btn.click(save_result, [img_src, save_dir, fname, fmt1, bg1, with_mask], img_info,
+                   concurrency_limit=None)
+    for trigger in (img_src.change, fname.blur, fmt1.change, bg1.change):
+        trigger(prepare_download, [img_src, fname, fmt1, bg1], dl_btn, concurrency_limit=None,
+                trigger_mode="always_last", show_progress="hidden")
+    fmt1.change(lambda f: gr.update(visible=f == "JPG"), fmt1, bg1, show_progress="hidden")
+    # Folder
+    fmt2.change(lambda f: gr.update(visible=f == "JPG"), fmt2, bg2, show_progress="hidden")
+    for trigger in (in_dir.blur, pattern.change, start_n.change, fmt2.change):
+        trigger(preview_names, [in_dir, pattern, start_n, fmt2], names_preview, show_progress="hidden")
+    run_dir.click(process_folder, [in_dir, out_dir, size2, masks, pattern, start_n, fmt2, bg2],
+                  [dir_log, status_md])
     run_vid.click(process_video, [in_vid, mode, color, vbatch, size3, audio], [out_vid, vid_file, vid_info, status_md])
 
 

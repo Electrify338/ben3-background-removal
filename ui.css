@@ -89,5 +89,17 @@
 
 #settings { margin-top: 20px; }
 
-#touchup-actions { align-items: center; }
-#touchup-actions > button { flex: 0 0 auto !important; min-width: 150px !important; align-self: center; }
+
+/* ---------- result panel: title + Edit/Done, edit mode, save */
+#result-bar { align-items: center; flex-wrap: nowrap; gap: 8px; margin-bottom: -4px; }
+#result-bar > * { width: auto !important; min-width: 0 !important; }
+#result-title { flex: 1 1 auto !important; }
+.panel-title { font-size: 13px; font-weight: 600; color: var(--neutral-500); letter-spacing: .02em; }
+#edit-btn, #done-btn { flex: 0 0 auto !important; min-width: 84px !important; }
+.edit-help { font-size: 12.5px; color: var(--neutral-500); padding: 8px 10px 0; line-height: 1.5; }
+.edit-help .g { color: #34c759; }
+.edit-help .r { color: #ff3b30; }
+#touchup-actions, #save-actions { align-items: center; flex-wrap: nowrap; gap: 8px; }
+#touchup-actions > *, #save-actions > * { flex: 0 0 auto !important; width: auto !important; }
+#touchup-actions > label, #save-actions > label { flex: 1 1 auto !important; }
+#touchup-actions > button, #save-actions > button, #save-actions > a { min-width: 110px !important; }

@@ -106,3 +106,77 @@ def apply_strokes(
     out = painted.copy()
     out[y0:y1, x0:x1] = np.where(bnd, region, painted[y0:y1, x0:x1])
     return out
+
+
+# ---------------------------------------------------------------- smart select
+# A stroke that closes into a loop is a selection, not paint:
+#   green loop -> "find the subject in here": BEN3 is run again on just that area
+#                 (zoomed in, so it sees much more detail) and what it finds is added.
+#   red loop   -> "remove everything in here", with a soft edge.
+# Strokes that don't enclose anything are handled by apply_strokes() as before.
+
+LOOP_GAP = 0.03       # gaps up to 3% of the long side still count as a closed loop
+MIN_LOOP_GAIN = 2.0   # a loop must enclose at least 2x the area of its own ink
+
+
+def split_loops(coverage: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Split a stroke mask into (filled loop regions, remaining open strokes)."""
+    ink = (coverage > 0.5).astype(np.uint8)
+    if not ink.any():
+        return np.zeros_like(ink, bool), ink.astype(bool)
+    h, w = ink.shape
+    gap = max(5, int(LOOP_GAP * max(h, w)))
+    closed = cv2.morphologyEx(ink, cv2.MORPH_CLOSE,
+                              cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (gap, gap)))
+    loops = np.zeros_like(ink, bool)
+    strokes = np.zeros_like(ink, bool)
+    n, labels = cv2.connectedComponents(closed)
+    for i in range(1, n):
+        comp = (labels == i).astype(np.uint8)
+        contours, _ = cv2.findContours(comp, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        filled = np.zeros_like(comp)
+        cv2.drawContours(filled, contours, -1, 1, thickness=cv2.FILLED)
+        own_ink = (ink & comp).sum()
+        if filled.sum() >= MIN_LOOP_GAIN * max(1, own_ink):
+            loops |= filled.astype(bool)
+        else:
+            strokes |= (ink & comp).astype(bool)
+    return loops, strokes
+
+
+def _feather(region: np.ndarray, px: int) -> np.ndarray:
+    k = max(3, px | 1)
+    return cv2.GaussianBlur(region.astype(np.float32), (k, k), 0)
+
+
+def smart_select(
+    image: np.ndarray,        # H x W x 3 uint8 RGB
+    mask: np.ndarray,         # H x W float32 [0, 1]
+    add_loops: np.ndarray,    # H x W bool, filled green loops
+    remove_loops: np.ndarray, # H x W bool, filled red loops
+    segment,                  # callable(PIL.Image RGB) -> PIL.Image L mask, same size
+) -> np.ndarray:
+    from PIL import Image
+
+    h, w = mask.shape
+    out = mask.copy()
+    feather = max(3, int(0.003 * max(h, w)))
+
+    n, labels = cv2.connectedComponents(add_loops.astype(np.uint8))
+    for i in range(1, n):
+        region = labels == i
+        ys, xs = np.nonzero(region)
+        # crop around the loop with some context so BEN3 can tell subject from background
+        pad = int(0.25 * max(np.ptp(ys) + 1, np.ptp(xs) + 1)) + 16
+        y0, y1 = max(0, ys.min() - pad), min(h, ys.max() + pad + 1)
+        x0, x1 = max(0, xs.min() - pad), min(w, xs.max() + pad + 1)
+        crop = Image.fromarray(image[y0:y1, x0:x1])
+        found = np.asarray(segment(crop), dtype=np.float32) / 255.0
+        wgt = _feather(region, feather)[y0:y1, x0:x1]
+        cur = out[y0:y1, x0:x1]
+        out[y0:y1, x0:x1] = cur * (1 - wgt) + np.maximum(cur, found) * wgt
+
+    if remove_loops.any():
+        wgt = _feather(remove_loops, feather)
+        out = out * (1 - wgt)
+    return out
