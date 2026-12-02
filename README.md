@@ -79,3 +79,10 @@ Other ways to run it:
 
 `.venv/`, `models/`, `output/`, `test/`, `downloads/` and `*.log` are local only and are not
 committed.
+
+## License
+
+This app is released under the [MIT License](LICENSE).
+
+It uses [BEN3](https://github.com/PramaLLC/BEN3) by Prama LLC, which is also MIT-licensed. The
+model weights are downloaded from Hugging Face at first run and are not part of this repository.
