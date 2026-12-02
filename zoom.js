@@ -45,6 +45,23 @@
     return img && img.src ? img : null;
   };
 
+  // The touch-up editor zooms on Alt+wheel (its own built-in gesture). Turn
+  // Ctrl+wheel over its canvas into Alt+wheel so both panels zoom the same way.
+  document.addEventListener("wheel", (e) => {
+    if (!e.ctrlKey || e.altKey) return;
+    const canvas = e.target.closest && e.target.closest("#edit-grp canvas");
+    if (!canvas) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    canvas.dispatchEvent(new WheelEvent("wheel", {
+      bubbles: true, cancelable: true, composed: true,
+      clientX: e.clientX, clientY: e.clientY, screenX: e.screenX, screenY: e.screenY,
+      // its built-in step is only 5% per mouse-wheel notch; make it ~20%
+      deltaX: e.deltaX, deltaY: Math.abs(e.deltaY) >= 50 ? e.deltaY * 4 : e.deltaY, deltaMode: e.deltaMode,
+      altKey: true, ctrlKey: false, shiftKey: e.shiftKey, metaKey: false,
+    }));
+  }, { passive: false, capture: true });
+
   document.addEventListener("wheel", (e) => {
     if (!e.ctrlKey) return;
     const img = target(e);

@@ -64,7 +64,8 @@ and errors go to `ben3.log` in the project folder.
 
 Hold **Ctrl and scroll** over the result to zoom in (up to 32×) around the mouse pointer, drag to
 move around while zoomed, and double-click to go back to the full view. A new result always opens
-unzoomed. The full-screen button in the result's corner works too.
+unzoomed. The full-screen button in the result's corner works too. In edit mode, **Ctrl + scroll** zooms the editor
+the same way, and plain scrolling moves around.
 
 ### Editing a cutout
 
@@ -78,7 +79,8 @@ with the kept parts in full colour and the removed parts dimmed. Pick the **gree
 - **Paint** (strokes that don't enclose anything) to fix details. With **Snap paint to edges** on,
   each stroke grows out to the nearest real edge in the photo (OpenCV GrabCut, then a guided filter
   so the edge stays soft). Turn it off to paint exactly what you draw.
-- Zoom with the **+ / −** buttons at the top right of the editor, and pan with the hand tool.
+- **Ctrl + scroll** zooms around the mouse pointer (or use the **+ / −** buttons). Scroll or use the
+  hand tool to move around.
 - Click **Apply**, repeat as needed, then **✓ Done** to go back to the preview. **Clear** throws
   away strokes you haven't applied yet. Each apply is also saved as `*_edited.png` in `output/`.
 
@@ -102,7 +104,8 @@ same way here.
 Double-click **`Start BEN3 (browser).vbs`** to get the same app as a tab in your normal browser at
 http://127.0.0.1:7860, still with no console. Closing the tab does **not** stop it, so use **Quit**
 when you're done to unload the model and end the process. Running the launcher again while BEN3 is
-already open just opens another tab instead of starting a second copy.
+already open just opens another tab instead of starting a second copy. If the copy that's running is
+older than the code on disk (say, after a `git pull`), the launcher closes it and starts the new one.
 
 Other ways to run it:
 
@@ -127,7 +130,7 @@ $s.WorkingDirectory = "$PWD"; $s.IconLocation = "$PWD\assets\ben3.ico,0"; $s.Sav
 | `touchup.py` | Editing: smart select (loops) and edge-snapping paint (GrabCut and a guided filter) |
 | `saving.py` | Export formats (PNG, WebP, JPG) and file-name patterns |
 | `assets/` | App icon (`ben3.ico`, `ben3.png`) and `make_icon.py`, which draws it |
-| `zoom.js` | Ctrl + mouse wheel zoom and drag-to-pan on the result preview |
+| `zoom.js` | Ctrl + mouse wheel zoom on the result preview and in the editor |
 | `ui.css` | Layout and styling for the header, status pill, tabs and checkerboard preview |
 | `ben3_loader.py` | Loads BEN3 under transformers 5.x (see above) |
 | `Start BEN3.vbs` | Windows launcher with no console window |

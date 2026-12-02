@@ -480,7 +480,7 @@ with gr.Blocks(title="BEN3 Background Removal") as demo:
                         gr.HTML(
                             "<div class='edit-help'><b class='g'>Green</b> = keep, <b class='r'>red</b> = remove. "
                             "<b>Circle</b> an area to smart-select it (green: BEN3 re-detects what's inside; "
-                            "red: erase inside). <b>Paint</b> to fix details. Zoom with + / −, pan with the hand.</div>"
+                            "red: erase inside). <b>Paint</b> to fix details. Ctrl + scroll to zoom, scroll or the hand tool to move around.</div>"
                         )
                         with gr.Row(elem_id="touchup-actions"):
                             snap = gr.Checkbox(value=True, label="Snap paint to edges", container=False)
@@ -578,24 +578,57 @@ with gr.Blocks(title="BEN3 Background Removal") as demo:
 APP_URL = f"http://127.0.0.1:{os.environ.get('GRADIO_SERVER_PORT', '7860')}/"
 
 
-def _already_running(url=APP_URL) -> bool:
-    """True if BEN3 is already being served (so a second launch just opens a tab)."""
+# Changes whenever the code changes, so a launch can tell whether the copy that is
+# already running is out of date.
+BUILD = str(int(max((ROOT / f).stat().st_mtime for f in
+                    ("app.py", "touchup.py", "saving.py", "ui.css", "zoom.js", "ben3_loader.py"))))
+
+
+def _running_build(url=APP_URL) -> str | None:
+    """Build stamp of the BEN3 already served at url ("" if it is an older copy), or None."""
+    import re
     import urllib.request
 
     try:
         with urllib.request.urlopen(url, timeout=1.5) as r:
-            return "BEN3" in r.read(65536).decode("utf-8", "ignore")
+            page = r.read().decode("utf-8", "ignore")
     except Exception:
-        return False
+        return None
+    if "BEN3" not in page:
+        return None
+    m = re.search(r'ben3-build\\?" content=\\?"(\d+)', page)  # may be JSON-escaped
+    return m.group(1) if m else ""
+
+
+def _stop_server_on_port(port: int) -> None:
+    """End the out-of-date BEN3 that is listening on port, and wait for the port to free up."""
+    import subprocess
+
+    out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True,
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+    pids = {line.split()[-1] for line in out.splitlines()
+            if f"127.0.0.1:{port} " in line and "LISTENING" in line}
+    for pid in pids:
+        subprocess.run(["taskkill", "/PID", pid, "/T", "/F"], capture_output=True,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    for _ in range(40):
+        if _running_build() is None:
+            return
+        time.sleep(0.25)
 
 
 def main():
     browser_mode = "--browser" in sys.argv
-    if browser_mode and _already_running():
-        import webbrowser
+    if browser_mode:
+        running = _running_build()
+        if running == BUILD:  # up to date: just open another tab
+            import webbrowser
 
-        webbrowser.open(APP_URL)
-        return
+            webbrowser.open(APP_URL)
+            return
+        if running is not None:  # an older copy: replace it with this one
+            print(f"Replacing an out-of-date BEN3 on {APP_URL}")
+            _stop_server_on_port(int(APP_URL.rsplit(":", 1)[1].strip("/")))
     threading.Thread(target=_idle_watcher, daemon=True).start()
     demo.queue(default_concurrency_limit=1).launch(
         server_name="127.0.0.1",
@@ -608,6 +641,7 @@ def main():
         footer_links=[],
         favicon_path=str(ROOT / "assets" / "ben3.png"),
         js=(ROOT / "zoom.js").read_text(encoding="utf-8"),  # ctrl+wheel zoom on the result
+        head=f'<meta name="ben3-build" content="{BUILD}">',
     )
     if browser_mode:
         return
