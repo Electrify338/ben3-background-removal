@@ -1,7 +1,5 @@
 @echo off
-title BEN3 Background Removal
+rem Opens BEN3 in its own window without a console (same as "Start BEN3.vbs").
+rem For troubleshooting with a visible console, run: .venv\Scripts\python.exe app.py
 cd /d "%~dp0"
-echo Starting BEN3... the browser will open automatically.
-echo Close this window (or click "Quit app" in the page) to stop and free all VRAM.
-".venv\Scripts\python.exe" app.py
-pause
+start "" ".venv\Scripts\pythonw.exe" app.py

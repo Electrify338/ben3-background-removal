@@ -1,7 +1,8 @@
 # BEN3 Background Removal (local)
 
-A small local web app around [PramaLLC/BEN3](https://github.com/PramaLLC/BEN3), an open-source
-image and video background-removal model. It runs entirely on your own GPU and has three modes:
+A small local desktop app around [PramaLLC/BEN3](https://github.com/PramaLLC/BEN3), an open-source
+image and video background-removal model. It runs entirely on your own GPU, opens in its own window
+(not a browser tab), and has three modes:
 
 - **Image**: one image in, a transparent PNG cutout and its mask out.
 - **Folder**: batch-process every image in a folder.
@@ -45,23 +46,36 @@ weights in `models/ben3_transformers5.pth`. The weights and maths are unchanged.
 
 ## Run
 
-Double-click **`Start BEN3.bat`**, or run:
+Double-click **`Start BEN3.vbs`** (or `Start BEN3.bat`). The app opens in its own 1280×860 window
+with no console window.
+
+**Closing the window (X or Alt+F4) unloads the model, frees VRAM and ends the process completely.**
+The **Quit** button does the same. **Unload** frees VRAM but keeps the window open.
+
+The window is [pywebview](https://pywebview.flowrl.com/), which uses the Edge WebView2 runtime
+already built into Windows 11, so the extra download is small. Because there's no console, output
+and errors go to `ben3.log` in the project folder.
+
+Other ways to run it:
 
 ```powershell
+# With a visible console, for troubleshooting
 .venv\Scripts\python.exe app.py
-```
 
-The app serves http://127.0.0.1:7860 and opens your browser. Click **Quit** in the page (or close
-the console window) to stop it and free all VRAM.
+# Old behaviour: serve on http://127.0.0.1:7860 and open a browser tab
+.venv\Scripts\python.exe app.py --browser
+```
 
 ## Files
 
 | File | Purpose |
 | --- | --- |
-| `app.py` | Gradio app: model management, the image, folder and video tabs, and the theme |
+| `app.py` | The app: model management, the image, folder and video tabs, the theme and the desktop window |
 | `ui.css` | Layout and styling for the header, status pill, tabs and checkerboard preview |
 | `ben3_loader.py` | Loads BEN3 under transformers 5.x (see above) |
-| `Start BEN3.bat` | Windows launcher |
+| `Start BEN3.vbs` | Windows launcher with no console window |
+| `Start BEN3.bat` | Same, as a batch file |
 | `requirements.txt` | Python dependencies, apart from torch and BEN3 |
 
-`.venv/`, `models/`, `output/`, `test/` and `downloads/` are local only and are not committed.
+`.venv/`, `models/`, `output/`, `test/`, `downloads/` and `*.log` are local only and are not
+committed.

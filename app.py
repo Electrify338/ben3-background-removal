@@ -1,18 +1,28 @@
-"""BEN3 Background Removal - local web app.
+"""BEN3 Background Removal - local desktop app.
 
-The model only uses VRAM while it is loaded. Use "Unload model" (or let the
-idle timer do it) to free VRAM without closing the app, or "Quit app" to stop
-everything.
+Opens in its own window (pywebview / Edge WebView2). Closing the window (X or
+Alt+F4) unloads the model, frees VRAM and ends the process. "Unload" frees VRAM
+without closing; the idle timer does the same automatically.
+
+    python app.py            # desktop window (default)
+    python app.py --browser  # old behaviour: serve and open a browser tab
 """
 from __future__ import annotations
 
 import gc
 import os
 import re
+import sys
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
+
+# Started with pythonw.exe (no console): send all output and errors to a log file.
+if sys.stdout is None or sys.stderr is None:
+    _log = open(Path(__file__).parent / "ben3.log", "a", encoding="utf-8", buffering=1)
+    sys.stdout = sys.stderr = _log
+    print(f"\n===== BEN3 started {datetime.now():%Y-%m-%d %H:%M:%S} =====")
 
 # Keep model downloads inside this project folder (D:) instead of C:\Users\...\.cache
 os.environ.setdefault("HF_HOME", str(Path(__file__).parent / "models"))
@@ -97,9 +107,25 @@ def _idle_watcher():
             print("[BEN3] Model unloaded after idle timeout - VRAM freed.")
 
 
+_window = None  # pywebview window, when running as a desktop app
+
+
+def shutdown():
+    """Free the model and VRAM, then end the whole process (no orphan python.exe)."""
+    try:
+        unload_model()
+    finally:
+        print("[BEN3] Shutting down - model unloaded, VRAM freed.")
+        sys.stdout.flush()
+        os._exit(0)
+
+
 def quit_app():
     unload_model()
-    threading.Timer(0.5, lambda: os._exit(0)).start()
+    if _window is not None:
+        # Closing the window triggers shutdown() via the closed event.
+        threading.Timer(0.3, _window.destroy).start()
+    threading.Timer(2.0, shutdown).start()  # fallback if the window doesn't close
     return '<div class="status-pill off"><span class="dot"></span><span class="state">App closed</span><span class="sep">·</span><span>you can close this tab</span></div>'
 
 
@@ -333,13 +359,41 @@ with gr.Blocks(title="BEN3 Background Removal") as demo:
     run_vid.click(process_video, [in_vid, mode, color, vbatch, size3, audio], [out_vid, vid_file, vid_info, status_md])
 
 
-if __name__ == "__main__":
+def main():
+    browser_mode = "--browser" in sys.argv
     threading.Thread(target=_idle_watcher, daemon=True).start()
     demo.queue(default_concurrency_limit=1).launch(
         server_name="127.0.0.1",
-        inbrowser=True,
+        inbrowser=browser_mode,
+        prevent_thread_lock=not browser_mode,
+        quiet=not browser_mode,
         allowed_paths=[str(OUTPUT_DIR)],
         theme=THEME,
         css_paths=[CSS_PATH],
         footer_links=[],
     )
+    if browser_mode:
+        return
+
+    import webview
+
+    global _window
+    webview.settings["ALLOW_DOWNLOADS"] = True  # so "Download" links save files
+    _window = webview.create_window(
+        "BEN3 Background Removal",
+        demo.local_url,
+        width=1280,
+        height=860,
+        min_size=(900, 640),
+        background_color="#18181b",
+        text_select=True,
+    )
+    _window.events.closed += shutdown  # X button, Alt+F4, or Quit
+    try:
+        webview.start(private_mode=False, storage_path=str(ROOT / "models" / "webview"))
+    finally:
+        shutdown()  # in case the GUI loop exits without firing "closed"
+
+
+if __name__ == "__main__":
+    main()
