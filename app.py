@@ -251,8 +251,10 @@ def reset_touchup(src: dict | None):
 def enter_edit(src: dict | None):
     if not src:
         raise gr.Error("Remove a background first, then edit it.")
+    long_side = min(EDITOR_MAX_SIDE, max(src["image"].size))  # for the loop hint in select_hint.js
     return (gr.update(visible=False), gr.update(visible=True),
-            gr.update(visible=False), gr.update(visible=True), _editor_value(src))
+            gr.update(visible=False), gr.update(visible=True), _editor_value(src),
+            f'<span data-long="{long_side}"></span>')
 
 
 def leave_edit():
@@ -477,10 +479,11 @@ with gr.Blocks(title="BEN3 Background Removal") as demo:
                             format="webp",  # much faster for the browser to encode than PNG
                             buttons=["fullscreen"],
                         )
+                        edit_meta = gr.HTML(elem_id="edit-meta")
                         gr.HTML(
                             "<div class='edit-help'><b class='g'>Green</b> = keep, <b class='r'>red</b> = remove. "
                             "<b>Circle</b> an area to smart-select it (green: BEN3 re-detects what's inside; "
-                            "red: erase inside). <b>Paint</b> to fix details. Ctrl + scroll to zoom, scroll or the hand tool to move around.</div>"
+                            "red: erase inside). <b>Paint</b> to fix details. A loop shows a dashed outline once it's closed. Ctrl + scroll to zoom, scroll or the hand tool to move around.</div>"
                         )
                         with gr.Row(elem_id="touchup-actions"):
                             snap = gr.Checkbox(value=True, label="Snap paint to edges", container=False)
@@ -548,7 +551,7 @@ with gr.Blocks(title="BEN3 Background Removal") as demo:
     run_img.click(process_image, [in_img, size1],
                   [out_fg, out_mask, img_info, status_md, img_src, fname])
     # Edit mode lives inside the result panel.
-    edit_btn.click(enter_edit, img_src, [view_grp, edit_grp, edit_btn, done_btn, editor],
+    edit_btn.click(enter_edit, img_src, [view_grp, edit_grp, edit_btn, done_btn, editor, edit_meta],
                    concurrency_limit=None)
     done_btn.click(leave_edit, None, [view_grp, edit_grp, edit_btn, done_btn])
     # Touch-up runs mostly on the CPU (smart select takes the model lock itself).
@@ -581,7 +584,7 @@ APP_URL = f"http://127.0.0.1:{os.environ.get('GRADIO_SERVER_PORT', '7860')}/"
 # Changes whenever the code changes, so a launch can tell whether the copy that is
 # already running is out of date.
 BUILD = str(int(max((ROOT / f).stat().st_mtime for f in
-                    ("app.py", "touchup.py", "saving.py", "ui.css", "zoom.js", "ben3_loader.py"))))
+                    ("app.py", "touchup.py", "saving.py", "ui.css", "zoom.js", "select_hint.js", "ben3_loader.py"))))
 
 
 def _running_build(url=APP_URL) -> str | None:
@@ -617,6 +620,11 @@ def _stop_server_on_port(port: int) -> None:
         time.sleep(0.25)
 
 
+# Each file is a JS function; Gradio runs one function on page load.
+FRONTEND_JS = "() => {\n" + "\n".join(
+    f"({(ROOT / f).read_text(encoding='utf-8').strip()})();" for f in ("zoom.js", "select_hint.js")) + "\n}"
+
+
 def main():
     browser_mode = "--browser" in sys.argv
     if browser_mode:
@@ -640,7 +648,7 @@ def main():
         css_paths=[CSS_PATH],
         footer_links=[],
         favicon_path=str(ROOT / "assets" / "ben3.png"),
-        js=(ROOT / "zoom.js").read_text(encoding="utf-8"),  # ctrl+wheel zoom on the result
+        js=FRONTEND_JS,  # ctrl+wheel zoom, and the smart-select hint in the editor
         head=f'<meta name="ben3-build" content="{BUILD}">',
     )
     if browser_mode:

@@ -75,7 +75,9 @@ with the kept parts in full colour and the removed parts dimmed. Pick the **gree
 
 - **Circle an area to smart-select it.** A green loop runs BEN3 again on just that area, zoomed in
   so it sees more detail, and adds what it finds (handy for a missed hand, strap or handle). A red
-  loop erases everything inside it with a soft edge. The loop doesn't have to be perfectly closed.
+  loop erases everything inside it with a soft edge. The loop doesn't have to be perfectly closed:
+  as soon as it counts as closed, it turns into a dashed outline with a *Smart select* tag, so you
+  know it will select the area rather than paint.
 - **Paint** (strokes that don't enclose anything) to fix details. With **Snap paint to edges** on,
   each stroke grows out to the nearest real edge in the photo (OpenCV GrabCut, then a guided filter
   so the edge stays soft). Turn it off to paint exactly what you draw.
@@ -130,6 +132,7 @@ $s.WorkingDirectory = "$PWD"; $s.IconLocation = "$PWD\assets\ben3.ico,0"; $s.Sav
 | `touchup.py` | Editing: smart select (loops) and edge-snapping paint (GrabCut and a guided filter) |
 | `saving.py` | Export formats (PNG, WebP, JPG) and file-name patterns |
 | `assets/` | App icon (`ben3.ico`, `ben3.png`) and `make_icon.py`, which draws it |
+| `select_hint.js` | Shows the dashed smart-select outline while you draw a loop in the editor |
 | `zoom.js` | Ctrl + mouse wheel zoom on the result preview and in the editor |
 | `ui.css` | Layout and styling for the header, status pill, tabs and checkerboard preview |
 | `ben3_loader.py` | Loads BEN3 under transformers 5.x (see above) |

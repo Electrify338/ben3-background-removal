@@ -112,3 +112,7 @@
 #result-img img { will-change: transform; }
 .zoom-badge { display: none; position: absolute; left: 10px; bottom: 10px; z-index: 5; pointer-events: none;
   font-size: 12px; padding: 3px 8px; border-radius: 6px; background: rgba(0,0,0,.6); color: #fff; }
+
+/* smart-select hint drawn over the editor canvas (select_hint.js) */
+#edit-meta { display: none !important; }
+canvas.select-hint { position: absolute; pointer-events: none; z-index: 3; }
